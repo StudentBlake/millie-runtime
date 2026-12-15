@@ -1,0 +1,90 @@
+name: Build Millie iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: Bundle identifier for the iOS app
+        required: false
+        default: org.llmsforall.millieruntime.smoke
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          lfs: false
+
+      - name: Set up Xcode
+        uses: ggml-org/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Download iOS platform
+        run: xcodebuild -downloadPlatform iOS
+
+      - name: Build iPhoneOS MLX archive and Metal library
+        run: |
+          git clone https://github.com/ml-explore/mlx.git build/mlx-source
+          IOS_MLX_SOURCE="$PWD/build/mlx-source"
+          git -C "$IOS_MLX_SOURCE" checkout 2f324cc3b200700b422db4811ae3ff8bd5bf48b4
+          git -C "$IOS_MLX_SOURCE" apply "$PWD/tools/millie2/apple/ios/mlx-iphoneos.patch"
+          cmake -S "$IOS_MLX_SOURCE" -B build/millie2-mlx-ios \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DMLX_BUILD_PYTHON_BINDINGS=OFF -DMLX_BUILD_TESTS=OFF \
+            -DMLX_BUILD_EXAMPLES=OFF -DMLX_BUILD_BENCHMARKS=OFF -DMLX_BUILD_GGUF=OFF \
+            -DMLX_METAL_JIT=ON -DCMAKE_C_FLAGS="-march=armv8.2-a+fp16" \
+            -DCMAKE_CXX_FLAGS="-march=armv8.2-a+fp16 -DFMT_CONSTEVAL="
+          cmake --build build/millie2-mlx-ios --parallel
+
+      - name: Build Millie iOS app
+        env:
+          MILLIE_IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          cmake -S tools/millie2 -B build/millie2-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
+            -DMILLIE_IOS_MLX_INCLUDE="$PWD/build/mlx-source" \
+            -DMILLIE_IOS_MLX_ARCHIVE="$PWD/build/millie2-mlx-ios/libmlx.a" \
+            -DMILLIE_IOS_METALLIB="$PWD/build/millie2-mlx-ios/mlx/backend/metal/kernels/mlx.metallib" \
+            -DMILLIE_IOS_BUNDLE_ID="$MILLIE_IOS_BUNDLE_ID"
+          xcodebuild \
+            -project build/millie2-ios/Millie2Runner.xcodeproj \
+            -target MillieSmoke \
+            -sdk iphoneos \
+            -configuration Release \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/millie2-ios -type d -name MillieSmoke.app -print -quit)"
+          test -n "$APP_PATH"
+          mkdir -p Payload
+          ditto "$APP_PATH" Payload/MillieSmoke.app
+          ditto -c -k --sequesterRsrc --keepParent Payload MillieRuntime-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v6
+        with:
+          name: millie-runtime-ios-unsigned-ipa
+          path: MillieRuntime-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

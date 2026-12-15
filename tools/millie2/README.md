@@ -622,6 +622,11 @@ The target still uses the full vocabulary for verification and sampling.
 
 For an on-device chat example, see [the Millie iPhone example](apple/tutorial/README.md).
 
+To build an unsigned IPA in CI, run the
+[Build Millie iOS unsigned IPA workflow](../../.github/workflows/build-millie-ios-unsigned.yml).
+It uploads `MillieRuntime-unsigned.ipa` as the `millie-runtime-ios-unsigned-ipa`
+artifact.
+
 The Xcode target requires an iPhoneOS MLX archive and its Metal library. The
 local test build used MLX commit `2f324cc3b200700b422db4811ae3ff8bd5bf48b4` with
 the changes in `apple/ios/mlx-iphoneos.patch`. The patch selects the iPhoneOS
